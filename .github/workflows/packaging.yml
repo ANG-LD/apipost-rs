@@ -7,7 +7,9 @@ on:
 
 jobs:
   linux-packages:
-    runs-on: ubuntu-latest
+    # 同 release.yml：钉死 22.04，避免 ubuntu-latest 滚到新版 Ubuntu 后
+    # 产物把数学函数绑定到过新的 GLIBC 符号版本（见 release.yml 矩阵注释）
+    runs-on: ubuntu-22.04
     env:
       # linuxdeploy 在 CI 里没有 FUSE，必须靠它解包运行，否则 AppImage 阶段报 exit 127
       APPIMAGE_EXTRACT_AND_RUN: "1"
@@ -54,6 +56,19 @@ jobs:
 
       - name: Build release
         run: cargo build --release
+
+      # 同 release.yml：所需最高 GLIBC 超过 2.35 基线就失败（防 runner 镜像滚动回归）
+      - name: Verify GLIBC baseline
+        shell: bash
+        run: |
+          baseline="GLIBC_2.35"
+          max=$(readelf --version-info target/release/apipost-rs \
+                | grep -oE 'GLIBC_[0-9]+(\.[0-9]+)*' | sort -V | tail -1)
+          echo "二进制所需的最高 GLIBC 版本: ${max:-<none>}（基线 ${baseline}）"
+          if [ -z "$max" ] || [ "$(printf '%s\n%s\n' "$baseline" "$max" | sort -V | tail -1)" != "$baseline" ]; then
+            echo "::error::需要 $max，超过基线 $baseline。请确认 Linux 构建 runner 已钉死 ubuntu-22.04。"
+            exit 1
+          fi
 
       - name: Package deb + AppImage
         run: cargo packager -c packager.toml -f deb,appimage --release

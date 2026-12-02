@@ -37,7 +37,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
+          # 必须钉死 22.04，不能用 ubuntu-latest：
+          # ubuntu-latest 已于 2026-12 滚到 Ubuntu 26.04（glibc 2.43），在其上编译会把
+          # asinf/acosf/coshf/sinhf/atan2f/acoshf 绑定到 GLIBC_2.43 符号版本，导致
+          # glibc 更老的发行版（如 Ubuntu 24.04 / glibc 2.39）加载器直接拒绝启动。
+          # 22.04（glibc 2.35）是兼顾兼容性的最低基线，Tauri 生态也验证过
+          # libwebkit2gtk-4.1-dev 在该镜像可用。
+          - os: ubuntu-22.04
             triple: x86_64-unknown-linux-gnu
             asset: apipost-rs-x86_64-unknown-linux-gnu
             package: deb,appimage
@@ -136,6 +142,22 @@ jobs:
       - name: Build release binary (Linux / Windows)
         if: runner.os != 'macOS'
         run: cargo build --release
+
+      # 防回归闸门：构建产物所需的最高 GLIBC 版本不得超过 2.35（Ubuntu 22.04）。
+      # runner 镜像一旦再被滚动升级（或有人把 runs-on 改回 ubuntu-latest），
+      # 这里会直接失败，而不是产出一个在老系统上「双击无反应」的安装包。
+      - name: Verify GLIBC baseline (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          baseline="GLIBC_2.35"
+          max=$(readelf --version-info target/release/apipost-rs \
+                | grep -oE 'GLIBC_[0-9]+(\.[0-9]+)*' | sort -V | tail -1)
+          echo "二进制所需的最高 GLIBC 版本: ${max:-<none>}（基线 ${baseline}）"
+          if [ -z "$max" ] || [ "$(printf '%s\n%s\n' "$baseline" "$max" | sort -V | tail -1)" != "$baseline" ]; then
+            echo "::error::需要 $max，超过基线 $baseline。请确认 Linux 构建 runner 已钉死 ubuntu-22.04，没有被升级到更新的 Ubuntu。"
+            exit 1
+          fi
 
       - name: Build release binary (macOS, arm64 + x86_64)
         if: runner.os == 'macOS'
