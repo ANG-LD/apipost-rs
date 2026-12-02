@@ -37,6 +37,21 @@ jobs:
       - name: Install cargo-packager
         run: cargo install cargo-packager --locked
 
+      # 同 release.yml：cargo-packager 把缓存里的 AppRun 设成 0764，cp 后变成 0744，
+      # 新版 appimagetool 会因「others 不可执行」拒绝打包。先改成 0755。
+      - name: Fix AppRun permissions for AppImage
+        shell: bash
+        run: |
+          dir="$HOME/.cache/.cargo-packager/AppImage"
+          mkdir -p "$dir"
+          f="$dir/AppRun-x86_64"
+          if [ ! -f "$f" ]; then
+            curl -fsSL -o "$f" \
+              "https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/AppRun-x86_64"
+          fi
+          chmod 0755 "$f"
+          ls -l "$f"
+
       - name: Build release
         run: cargo build --release
 
