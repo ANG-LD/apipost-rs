@@ -673,11 +673,7 @@ impl HttpClient {
         });
 
         if let Some(ref body_content) = body {
-            let preview = if body_content.len() > 500 {
-                format!("{}...(截断, 总长度: {})", &body_content[..500], body_content.len())
-            } else {
-                body_content.clone().into_owned()
-            };
+            let preview = body_preview_for_log(body_content);
             log::info!("请求体 ({} bytes): {}", body_content.len(), preview);
         } else if request.text_fields.is_empty() && request.file_fields.is_empty() {
             let upper = request.method.to_uppercase();
@@ -845,12 +841,7 @@ impl HttpClient {
         };
 
         // 记录响应体预览（截断长内容，在有效字符边界处截断）
-        let body_preview = if body_text.len() > 500 {
-            let end = body_text.floor_char_boundary(500);
-            format!("{}...(截断, 总长度: {})", &body_text[..end], body_text.len())
-        } else {
-            body_text.clone()
-        };
+        let body_preview = body_preview_for_log(&body_text);
         log::info!("响应体: {}", body_preview);
         log::info!("=== HTTP响应结束 (耗时: {}ms, 传输大小: {} bytes, 解压后: {} bytes) ===", elapsed.as_millis(), size_bytes, body_text.len());
 
@@ -1099,6 +1090,23 @@ impl HttpClient {
 }
 
 // ============================================================================
+// 日志预览工具
+// ============================================================================
+
+/// 请求/响应体写日志前的预览：超过 500 字节时截断。
+///
+/// 必须用 `floor_char_boundary` 回退到字符边界再切片：中文是 3 字节/字，
+/// 直接 `&text[..500]` 会切在字符中间并 panic（发送带中文的长请求体即崩）。
+fn body_preview_for_log(text: &str) -> String {
+    if text.len() > 500 {
+        let end = text.floor_char_boundary(500);
+        format!("{}...(截断, 总长度: {})", &text[..end], text.len())
+    } else {
+        text.to_string()
+    }
+}
+
+// ============================================================================
 // JSON 格式化工具
 // ============================================================================
 
@@ -1198,6 +1206,26 @@ mod tests {
 
     fn create_mock_env_manager() -> EnvironmentManager {
         EnvironmentManager::new()
+    }
+
+    /// 回归：日志预览按 500 字节截断时不能切在中文的多字节中间。
+    /// 旧写法 `&text[..500]` 在「中文 3 字节/字」时必然 panic
+    /// （500 不是 3 的倍数 → 落在字符内部）。
+    #[test]
+    fn test_body_preview_truncates_on_char_boundary() {
+        let text = "中".repeat(300); // 900 字节
+        let preview = body_preview_for_log(&text);
+        assert!(
+            preview.ends_with("...(截断, 总长度: 900)"),
+            "长文本应带截断标记: {preview}"
+        );
+        // 前缀必须是合法 UTF-8，且不超过原来的 500 字节上限
+        let prefix = preview.trim_end_matches("...(截断, 总长度: 900)");
+        assert!(prefix.len() <= 500);
+        assert!(prefix.chars().all(|c| c == '中'));
+
+        // 短文本原样返回
+        assert_eq!(body_preview_for_log("中文"), "中文");
     }
 
     #[test]

@@ -19,7 +19,8 @@ use crate::ui::dialogs::{
 };
 use crate::ui::sidebar::CollectionItem;
 use crate::ui::sidebar::{
-    build_collection_tree, render_collection_panel, render_environment_panel, DragItem,
+    build_collection_tree, render_collection_panel, render_environment_panel, truncate_display,
+    DragItem,
 };
 use crate::ui::sidebar::{render_folder_context_menu, render_request_context_menu};
 use crate::ui::{
@@ -2361,11 +2362,9 @@ impl MainView {
             .selected_value()
             .map(|v| v.to_string())
             .unwrap_or_else(|| "GET".to_string());
-        let short = if url.len() > 30 {
-            format!("{}…", &url[..30])
-        } else {
-            url.clone()
-        };
+        // 用按显示宽度的截断（中文≈2 宽），不能用 &url[..30]：中文 3 字节/字，
+        // 第 30 字节很可能落在字符中间，直接切片会 panic（输入中文 URL 后保存即崩）。
+        let short = truncate_display(&url, 30).into_owned();
         Arc::make_mut(&mut self.request_tabs)[self.active_tab].url = url.clone();
         Arc::make_mut(&mut self.request_tabs)[self.active_tab].method = method.clone();
         Arc::make_mut(&mut self.request_tabs)[self.active_tab].name = if short.is_empty() {
@@ -3047,11 +3046,8 @@ impl MainView {
             .or_else(|| url.strip_prefix("http://"))
             .unwrap_or(&url)
             .trim_end_matches('/');
-        let short_name = if default_name.len() > 50 {
-            format!("{}…", &default_name[..50])
-        } else {
-            default_name.to_string()
-        };
+        // 同上：按显示宽度截断，避免中文 URL 在第 50 字节处被切断字符
+        let short_name = truncate_display(default_name, 50).into_owned();
         let headers_text = self
             .headers
             .iter()

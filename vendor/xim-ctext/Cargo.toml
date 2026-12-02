@@ -1,0 +1,29 @@
+# xim-ctext 的 vendored 拷贝（上游 MIT，https://github.com/Riey/xim-rs）。
+#
+# 版本号故意写成 0.3.x：zed-xim 0.4.0-zed 依赖 `xim-ctext = "0.3.0"`，
+# Cargo 的 [patch.crates-io] 只在版本满足依赖约束时生效，所以不能直接填 0.5.0。
+# 代码本身取自 0.5.0 —— 它补上了 ISO-2022-CN(GB2312) / KSC5601 的解码：
+# 0.3.0 遇到 CN 分支会返回 UnsupportedEncoding，而 zed-xim 在提交/预编辑
+# 回调里直接 `.expect("Encoding Error")`，导致用 fcitx 输入中文时进程 panic 退出。
+#
+# 根目录 Cargo.toml 的 [patch.crates-io] 把这个 crate 接进来。
+# 上游发布支持 0.3 的新版本后，应删掉本目录并同步删除 patch。
+[package]
+name = "xim-ctext"
+version = "0.3.1"
+edition = "2021"
+authors = ["Riey <creeper844@gmail.com>"]
+description = "compound text en/decoder (vendored from 0.5.0: adds GB2312/KSC5601 support)"
+license = "MIT"
+repository = "https://github.com/Riey/xim-rs"
+
+[features]
+default = ["std"]
+std = []
+
+[lib]
+name = "xim_ctext"
+path = "src/lib.rs"
+
+[dependencies.encoding_rs]
+version = "0.8.35"

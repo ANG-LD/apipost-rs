@@ -1,6 +1,6 @@
 [package]
 name = "apipost-rs"
-version = "0.2.4"
+version = "0.2.5"
 edition = "2021"
 description = "A Postman alternative built with Rust and gpui"
 license = "MIT"
@@ -64,6 +64,16 @@ tauri-winres = "0.3"
 
 [dev-dependencies]
 tempfile = "3"
+# 回归测试 tests/ime_x11_compound_text.rs 直接测 COMPOUND_TEXT 解码
+xim-ctext = "0.3"
+
+# 中文输入修复：gpui-pre-linux 的 X11 后端用 zed-xim 处理 XIM，zed-xim 依赖
+# xim-ctext 0.3.0。0.3.0 不支持 fcitx 提交中文时使用的 ISO-2022-CN(GB2312)，
+# 解码失败后 zed-xim `.expect("Encoding Error")` 会让整个进程 panic（输入框里
+# 一打汉字就崩溃）。vendor/xim-ctext 是该 crate 0.5.0 的解码实现，版本号保持
+# 0.3.x 以满足 zed-xim 的 "0.3.0" 约束。详见 vendor/xim-ctext/Cargo.toml。
+[patch.crates-io]
+xim-ctext = { path = "vendor/xim-ctext" }
 
 [lints.rust]
 dead_code = "allow"

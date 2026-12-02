@@ -207,6 +207,85 @@ DISPLAY=:1 XDG_DATA_HOME=/tmp/dshui/appdata HOME=/tmp/dshui/home ./target/debug/
 
 ---
 
+## 7. X11 下输入中文会让整个应用崩溃
+
+**症状**：Linux/X11（fcitx、搜狗等走 XIM 的输入法）下，在任意输入框里打汉字，应用直接退出。
+release 版 `panic = "abort"`，没有恢复机会。还能复现成「新窗口一获得焦点就崩」——
+XIM 服务器在创建 IC 时会把上一次提交的文本重放给新客户端。
+
+**根因**：崩溃栈实测为
+
+```
+thread 'main' panicked at zed-xim-0.4.0-zed/src/client.rs:190:66:
+Encoding Error: UnsupportedEncoding
+```
+
+链路：gpui-pre-linux 的 X11 后端用 zed-xim 处理 XIM；fcitx 提交中文时下发 COMPOUND_TEXT，
+中文段用 ISO-2022-CN（GB2312）编码（`ESC $ ( A` + 7 位字节）。zed-xim 解码时写的是
+`xim_ctext::compound_text_to_utf8(...).expect("Encoding Error")`，而它依赖的
+**xim-ctext 0.3.0 对 CN 分支直接返回 `Err(UnsupportedEncoding)`**，于是 expect panic。
+和系统依赖版本、字体、glibc 都无关（系统里已有 Noto CJK）。
+
+**正确写法**：xim-ctext 0.5.0 已支持 GB2312 / KSC5601 以及 `ESC ( B` 字符集切换。
+把 0.5.0 的实现 vendored 进 `vendor/xim-ctext`，版本号保持 0.3.x 以满足 zed-xim 的
+`^0.3.0` 约束，再用 `[patch.crates-io]` 接入：
+
+```toml
+[patch.crates-io]
+xim-ctext = { path = "vendor/xim-ctext" }
+```
+
+**代码位置**
+- `vendor/xim-ctext/src/lib.rs` —— 解码实现（含 GB2312 单测）
+- `Cargo.toml` —— patch 与说明
+- `tests/ime_x11_compound_text.rs` —— 回归测试（纯中文 / 中英混排 / UTF-8 模式）
+
+**怎么验证**
+- `cargo test --test ime_x11_compound_text`：3 条全绿；换回 0.3.0 时第一条会得到
+  `UnsupportedEncoding`（也就是线上那次 panic 的直接原因）。
+- 端到端：隔离环境启动后（见第 6 节约定），用 fcitx 在 URL 输入框打中文再发送，
+  日志应出现 `方法: GET URL: http://你好...` 且没有 `panicked`。
+
+**注意**：上游一旦发布满足 `^0.3.0` 的修复版本，就删掉 vendor 目录和 patch。
+
+### 7.1 同类症状还有一处：按「字节下标」截断中文会 panic
+
+XIM 修好之后又排查了一遍所有 `&s[..N]` 的位置——中文是 **3 字节/字**，
+只要 N 落在字符中间就会 panic，症状同样是「输入框里打中文 → 应用退出」：
+
+```
+thread 'main' panicked at ...:
+byte index 500 is not a char boundary; it is inside '中' (bytes 498..501)
+```
+
+可达路径（都已修）：
+
+| 位置 | 旧写法 | 触发方式 |
+|---|---|---|
+| `src/ui/main_view.rs:2367` | `&url[..30]` | 中文 URL 超过 30 字节后切换/保存工作区（`save_current_tab_meta`） |
+| `src/ui/main_view.rs:3050` | `&default_name[..50]` | 从中文 URL 保存请求时取名 |
+| `src/http/client.rs:676` | `&body_content[..500]`（已收敛到 `client.rs:1100` 的 `body_preview_for_log`） | 发送请求体超过 500 字节且含中文 |
+
+**正确写法**
+
+- 用于**显示**的截断统一用 `crate::ui::sidebar::truncate_display(&s, 宽度)`
+  （按显示宽度算，中文≈2 宽，内部用 `char_indices`，天然不会切坏字符）；
+- 用于**日志**的定长截断用 `floor_char_boundary`：
+  ```rust
+  let end = text.floor_char_boundary(500);
+  format!("{}...(截断, 总长度: {})", &text[..end], text.len())
+  ```
+  已经收敛成 `body_preview_for_log()` 一个函数，请求/响应两处共用。
+
+**回归测试**：`http::client::tests::test_body_preview_truncates_on_char_boundary`
+与 `ui::perf_snapshot::tests::truncate_display_returns_cow_with_same_text`
+（后者新增了长中文 URL / 名称用例）。
+
+> 排查口诀：**凡是 `&s[..N]` / `&s[a..b]`，先问 N/a/b 是不是字符边界。**
+> 定长用 `floor_char_boundary`，显示用 `truncate_display`。
+
+---
+
 ### 补充（实测）：`max_h` 不足以让滚动区可滚动
 
 设置浮层的内容区原来写成 `.max_h(px(max_height)).overflow_y_scroll()`，
