@@ -174,6 +174,27 @@ jobs:
       - name: Install cargo-packager
         run: cargo install cargo-packager --locked --version ^0.11
 
+      # cargo-packager 0.11.8 下载 AppRun 缓存后把权限设成 0764（crates/packager/src/
+      # package/appimage/mod.rs），打包脚本再 `cp` 一次会被 umask 022 削成 0744；
+      # 而 linuxdeploy-plugin-appimage 的连续构建（2026-11，build 370）升级后的
+      # appimagetool 会校验「AppRun 必须对 others 可执行（≥0755）」，于是 AppImage
+      # 打包直接失败：`ERROR: Failed to run plugin: appimage`。
+      # 这里先把缓存文件改成 0755（cp 保留执行位后仍是 0755），避免每次发布都炸。
+      - name: Fix AppRun permissions for AppImage (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          dir="$HOME/.cache/.cargo-packager/AppImage"
+          mkdir -p "$dir"
+          f="$dir/AppRun-x86_64"
+          if [ ! -f "$f" ]; then
+            # 与 cargo-packager 内部使用的同一来源，预下载以便改权限
+            curl -fsSL -o "$f" \
+              "https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/AppRun-x86_64"
+          fi
+          chmod 0755 "$f"
+          ls -l "$f"
+
       - name: Package ${{ matrix.package }} (Linux / Windows)
         if: runner.os != 'macOS'
         run: cargo packager -c packager.toml -f ${{ matrix.package }} --release
